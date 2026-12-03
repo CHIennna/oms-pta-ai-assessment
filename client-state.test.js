@@ -6,6 +6,29 @@ const vm = require('node:vm');
 const core = fs.readFileSync('./src/client/core/pta-clone.js', 'utf8');
 const extract = (start, end) => core.slice(core.indexOf(start), core.indexOf(end, core.indexOf(start)));
 
+test('GPLT homework is ended without invented dates while timed contests retain their real status', () => {
+  const now = Date.parse('2026-12-03T12:00:00+08:00');
+  const context = { window: {}, Date: { now: () => now, parse: Date.parse }, personalExamStatus: () => '未开始' };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync('./src/data/exams/gplt-homework-2024-2026.js', 'utf8'), context);
+  vm.runInContext(core.match(/function portalExamStatus\(exam\)\{[^\n]+/)[0], context);
+  const homework = context.window.OMS_EXAM_ARCHIVE;
+  assert.equal(homework.length, 3);
+  for (const exam of homework) {
+    assert.equal(exam.category, 'practice');
+    assert.equal(exam.status, '已结束');
+    assert.equal(exam.startAt, undefined);
+    assert.equal(exam.endAt, undefined);
+    assert.equal(context.portalExamStatus(exam), '已结束');
+  }
+  const timed = { category: 'contest', startAt: new Date(now - 1000).toISOString(), endAt: new Date(now + 1000).toISOString() };
+  assert.equal(context.portalExamStatus(timed), '进行中');
+  assert.equal(context.portalExamStatus({ ...timed, startAt: new Date(now + 500).toISOString() }), '未开始');
+  assert.equal(context.portalExamStatus({ ...timed, endAt: new Date(now - 500).toISOString() }), '已结束');
+  assert.equal(context.portalExamStatus({ category: 'practice' }), '进行中');
+  assert.equal(context.portalExamStatus({ selfScheduled: true }), '未开始');
+});
+
 function drafts() {
   const elements = { '#language': { value: 'Python 3' }, '#submit-state': { textContent: 'ready' } };
   const context = { draftCodes: {}, draftMeta: {}, DRAFT_CODE_STORAGE: 'code', DRAFT_META_STORAGE: 'meta',

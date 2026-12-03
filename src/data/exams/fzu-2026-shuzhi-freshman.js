@@ -1,7 +1,7 @@
 (() => {
   const exam = {
   "examVersion": "2026-shuzhi-freshman-exam",
-  "title": "2026数智实验班机试（大一）",
+  "title": "2026 数智实验班机试（大一）",
   "type": "OI",
   "rule": "OI",
   "category": "past",

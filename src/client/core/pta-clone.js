@@ -385,7 +385,7 @@ function renderSolutions(){
   }).join('');
   return `<section class="solution-page"><header class="solution-heading"><div><h1>题解</h1><p>考试结束后可查看本场题解。</p></div><span>${config.questions.length} 道题</span></header><div class="solution-list">${items}</div></section>`;
 }
-function portalExamStatus(exam){if(exam.selfScheduled)return personalExamStatus(exam);const now=Date.now(),start=Date.parse(exam.startAt),end=Date.parse(exam.endAt);if(Number.isFinite(start)&&now<start)return '未开始';if(Number.isFinite(end)&&now>=end)return '已结束';if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)return '进行中';return exam.category==='past'?'已结束':'进行中';}
+function portalExamStatus(exam){if(exam.category==='practice'&&exam.status==='已结束')return '已结束';if(exam.selfScheduled)return personalExamStatus(exam);const now=Date.now(),start=Date.parse(exam.startAt),end=Date.parse(exam.endAt);if(Number.isFinite(start)&&now<start)return '未开始';if(Number.isFinite(end)&&now>=end)return '已结束';if(Number.isFinite(start)&&Number.isFinite(end)&&end>start)return '进行中';return exam.category==='past'?'已结束':'进行中';}
 function contestRuleOf(exam){return exam.rule||exam.type||exam.contestType||'OI';}
 function contestRuleLabel(rule){const value=String(rule||'');return value.trim().toUpperCase()==='OI'?'IOI':value;}
 function portalDuration(value){const minutes=Number(value)||0;if(!minutes)return '未记录';if(minutes%60===0)return `${minutes/60} 小时`;return `${minutes} 分钟`;}
