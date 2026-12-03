@@ -33,6 +33,53 @@
   const profileNote = document.querySelector('#profile-note');
   const profilePasswordState = document.querySelector('#profile-password-state');
   const profileLogout = document.querySelector('#profile-logout');
+  const analysisPanel = document.querySelector('#profile-analysis-panel');
+  const profileTabs = [...profileDialog.querySelectorAll('[data-profile-tab]')];
+  let activeProfileTab = 'details';
+  const analysis = window.OMS_PROGRESS_ANALYSIS.createLoader({
+    request: endpoint => window.omsAuth.request(endpoint),
+    user: () => window.omsAuth.user?.id,
+    exams: () => [window.OMS_EXAM_DATA, ...(window.OMS_EXAM_ARCHIVE || []), ...(window.OMS_PRACTICE_EXAMS || [])]
+      .filter(Boolean).map(exam => ({ ...exam, questions: (exam.questions || []).map(question => ({ ...question,
+        difficulty: question.difficulty || question.difficultyEstimate || (typeof PROBLEM_DIFFICULTY !== 'undefined' ? PROBLEM_DIFFICULTY.get(String(question.id)) : '') })) })),
+    paint: state => {
+      analysisPanel.setAttribute('aria-busy', String(state.phase === 'loading'));
+      if (state.phase === 'ready') analysisPanel.innerHTML = window.OMS_PROGRESS_ANALYSIS.render(state.model);
+      else if (state.phase === 'loading') analysisPanel.innerHTML = '<p class="progress-empty" role="status">正在读取当前账号的作答记录…</p>';
+      else if (state.phase === 'error') analysisPanel.innerHTML = '<p class="progress-empty" role="alert">进展数据加载失败，未将记录视为零。请稍后重试。</p><button type="button" data-progress-refresh>重新加载</button>';
+      else if (state.phase === 'signedOut') analysisPanel.innerHTML = '<p class="progress-empty">请先登录后查看进展分析。</p>';
+      else analysisPanel.replaceChildren();
+    }
+  });
+  const showProfileTab = tab => {
+    activeProfileTab = tab === 'analysis' ? 'analysis' : 'details';
+    const showAnalysis = activeProfileTab === 'analysis';
+    analysisPanel.hidden = !showAnalysis;
+    document.querySelector('#profile-details-panel').hidden = showAnalysis;
+    profileNote.hidden = showAnalysis;
+    profileForm.querySelector('.form-actions').hidden = showAnalysis;
+    profileTabs.forEach(button => {
+      const selected = button.dataset.profileTab === activeProfileTab;
+      button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
+    });
+    if (showAnalysis) analysis.load(); else analysis.clear();
+  };
+  profileTabs.forEach((button,index) => {
+    button.addEventListener('click', () => showProfileTab(button.dataset.profileTab));
+    button.addEventListener('keydown', event => {
+      const next = event.key === 'ArrowRight' ? (index + 1) % profileTabs.length : event.key === 'ArrowLeft' ? (index + profileTabs.length - 1) % profileTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? profileTabs.length - 1 : -1;
+      if (next >= 0) { event.preventDefault(); profileTabs[next].focus(); showProfileTab(profileTabs[next].dataset.profileTab); }
+    });
+  });
+  analysisPanel.addEventListener('click', event => {
+    const refresh = event.target.closest('[data-progress-refresh]');
+    if (refresh) { analysis.load(); return; }
+    const question = event.target.closest('[data-progress-exam]');
+    if (question && window.omsAuth.user && activateExam(question.dataset.progressExam, Number(question.dataset.progressIndex))) {
+      profileDialog.close(); route('exam');
+    }
+  });
+  profileDialog.addEventListener('close', () => analysis.clear());
   const accountName = account.querySelector(':scope > b');
   const defaults = { userId: '', username: '', nickname: '', avatar: '', email: '', phone: '' };
   let profile = { ...defaults, ...(window.omsAuth.user || {}) };
@@ -55,9 +102,11 @@
     }
   };
   document.addEventListener('oms:auth-change', event => {
+    analysis.clear();
     profile = { ...defaults, ...(event.detail || {}) }; pendingAvatar = profile.avatar;
     if (profileDialog.open && !event.detail) profileDialog.close();
     applyProfile();
+    if (profileDialog.open && event.detail && activeProfileTab === 'analysis') analysis.load();
   });
   // Identity belongs to the server, not editable browser configuration.
   profileForm.elements.userId.readOnly = true;
@@ -83,7 +132,7 @@
     closeAccountMenu();
     if (!await window.omsAuth.require('profile')) return;
     profile = { ...defaults, ...window.omsAuth.user };
-    fillProfileForm(); if (!profileDialog.open) profileDialog.showModal();
+    fillProfileForm(); showProfileTab('details'); if (!profileDialog.open) profileDialog.showModal();
   };
   const preferences = document.createElement('button'); preferences.type = 'button'; preferences.className = 'account-menu-item'; preferences.textContent = '个人中心'; preferences.addEventListener('click', openProfile);
   document.addEventListener('oms:open-profile', openProfile);
