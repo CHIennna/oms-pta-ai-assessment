@@ -112,17 +112,11 @@ test('anonymous session responses repaint the identity header even when the prof
   context.setPortalSession({authenticated:false,available:true});assert.equal(paints,1);
 });
 
-test('opening login immediately clears the visible header even before the old session is reset', () => {
-  const form={elements:{account:{value:''}}},back={},account={focus(){}};
-  const screen={hidden:true,querySelector:selector=>({'#portal-login-form':form,'[data-login-back]':back,'#portal-login-account':account}[selector]||null)};
-  const elements={'#login-screen':screen},element=selector=>elements[selector]||(elements[selector]={textContent:'cached'});
-  const context={config:{questions:[],seat:'OLD'},current:0,activeRoute:'home',portalAuthenticated:true,portalUser:{username:'previous',nickname:'旧昵称'},$:element,
-    portalRegistrationEnabled:false,portalAuthAvailable:true,portalAuthMessage:'',portalLoginBrand:()=>'',escape:String,
-    location:{origin:'http://localhost',pathname:'/',search:''},formatRouteHash:()=> '#home'};
-  vm.createContext(context);
-  vm.runInContext(extract('function renderOmsClientChrome(','const OMS_CONTENT_ZOOM_KEY='),context);
-  vm.runInContext(extract('function openLogin(','window.omsAuth='),context);
-  context.openLogin();assert.equal(screen.hidden,false);assert.equal(element('#oms-client-name-session').textContent,'—');assert.equal(element('#oms-client-student-session').textContent,'—');
+test('public routes obtain a local guest identity without opening a login page', async () => {
+  let restored=false;
+  const context={portalUser:null,window:{OMS_GUEST:{session:()=>({user:{id:'guest:test'}})}},setPortalSession(data){context.portalUser=data.user;restored=true;}};
+  vm.createContext(context);vm.runInContext(extract('async function requirePortalSession(', 'async function logoutPortal('),context);
+  assert.equal(await context.requirePortalSession('exam'),true);assert.equal(restored,true);assert.equal(context.portalUser.id,'guest:test');
 });
 
 test('pending contest opens its own information page without changing the active question or drafts', () => {

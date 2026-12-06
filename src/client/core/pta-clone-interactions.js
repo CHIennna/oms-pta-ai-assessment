@@ -27,6 +27,8 @@
   const menu = document.createElement('div');
   menu.className = 'account-menu';
   const admin = account.querySelector('.admin-button');
+  admin.textContent='自定义设置';admin.hidden=false;admin.style.setProperty('display','block','important');
+  account.querySelector('[aria-label="设置"]').onclick=()=>admin.click();
   const profileDialog = document.querySelector('#profile-dialog');
   const profileForm = document.querySelector('#profile-form');
   const profilePreview = document.querySelector('#profile-avatar-preview');
@@ -109,8 +111,8 @@
     if (profileDialog.open && event.detail && activeProfileTab === 'analysis') analysis.load();
   });
   // Identity belongs to the server, not editable browser configuration.
-  profileForm.elements.userId.readOnly = true;
-  profileForm.elements.username.readOnly = true;
+  profileForm.elements.userId.readOnly = false;
+  profileForm.elements.username.readOnly = false;
   profileForm.elements.password.minLength = 10;
   profileForm.elements.passwordConfirm.minLength = 10;
   const currentPasswordLabel = document.createElement('label');
@@ -124,8 +126,8 @@
     profileForm.elements.currentPassword.value = '';
     pendingAvatar = profile.avatar || '';
     paintAvatar(profilePreview, pendingAvatar, initials());
-    profilePasswordState.textContent = '本站密码，至少 10 个字符；留空不修改';
-    profileNote.textContent = '本站独立账号，尚未绑定学校身份。账号编号与用户名不可修改。';
+    profilePasswordState.textContent = '';
+    profileNote.textContent = '';
   };
   const closeAccountMenu = () => { account.classList.remove('menu-open'); account.querySelector('.avatar').setAttribute('aria-expanded', 'false'); };
   const openProfile = async () => {
@@ -149,6 +151,8 @@
   document.addEventListener('click', event => { if (!account.contains(event.target)) { account.classList.remove('menu-open'); avatar.setAttribute('aria-expanded', 'false'); } });
   profileDialog.querySelector('.close').addEventListener('click', () => profileDialog.close());
   profileDialog.querySelector('.cancel').addEventListener('click', () => profileDialog.close());
+  profileLogout.hidden=true;
+  for(const key of ['password','passwordConfirm','currentPassword'])profileForm.elements[key].closest('label').hidden=true;
   profileLogout.addEventListener('click', () => { profileDialog.close(); closeAccountMenu(); window.omsAuth.logout(); });
   profileForm.elements.avatar.addEventListener('change', event => {
     const file = event.target.files[0];
@@ -174,7 +178,7 @@
     save.disabled = true;
     profileNote.textContent = '正在保存…';
     try {
-      const session = await window.omsAuth.request('/api/auth/profile', { nickname, avatar: pendingAvatar, email: String(data.get('email') || '').trim(), phone: String(data.get('phone') || '').trim(), password, passwordConfirm: String(data.get('passwordConfirm') || ''), currentPassword: String(data.get('currentPassword') || '') });
+      const session = await window.omsAuth.request('/api/auth/profile', { nickname, username:String(data.get('username')||'').trim(), userId:String(data.get('userId')||'').trim(), avatar: pendingAvatar, email: String(data.get('email') || '').trim(), phone: String(data.get('phone') || '').trim(), password, passwordConfirm: String(data.get('passwordConfirm') || ''), currentPassword: String(data.get('currentPassword') || '') });
       window.omsAuth.update(session);
       for (const key of ['password', 'passwordConfirm', 'currentPassword']) profileForm.elements[key].value = '';
       profileDialog.close();

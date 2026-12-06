@@ -68,30 +68,13 @@
 
   function renderJudgeCases() {
     document.querySelector('#judge-cases')?.remove();
-    const section = document.createElement('section');
-    section.id = 'judge-cases'; section.className = 'judge-cases';
-    section.innerHTML = `<h3>评测机固定测试点</h3><p>提交后，考生代码将由自建评测机一次编译，并逐个运行这里配置的固定输入和预期输出。空白测试点不会参与判题。</p>${config.questions.map((question, qIndex) => `<div class="judge-case"><strong>${question.id} ${question.name}</strong>${makeDefaultCases(question).map((test, tIndex) => `<div class="judge-case-grid"><label>测试点 ${tIndex + 1} 输入<textarea data-q="${qIndex}" data-t="${tIndex}" data-part="input">${escape(text(test.input))}</textarea></label><label>预期输出<textarea data-q="${qIndex}" data-t="${tIndex}" data-part="expected">${escape(text(test.expected))}</textarea></label></div>`).join('')}</div>`).join('')}<div id="judge-case-note" class="judge-status"></div>`;
-    settings.after(section);
+    settings.querySelectorAll('[data-k="score"],[data-k="tests"]').forEach(input=>{input.readOnly=true;});
+    document.querySelector('#import-file').closest('.import-row').hidden=true;
   }
   renderSettings = function () { baseRenderSettings(); renderJudgeCases(); };
 
   const originalOpen = document.querySelector('#open-admin').onclick;
   document.querySelector('#open-admin').onclick = () => { originalOpen(); renderJudgeCases(); };
-  form.addEventListener('submit', () => {
-    queueMicrotask(() => {
-      const byQuestion = config.questions.map(() => []);
-      document.querySelectorAll('#judge-cases textarea').forEach(area => {
-        const q = Number(area.dataset.q), t = Number(area.dataset.t);
-        if (!byQuestion[q][t]) byQuestion[q][t] = { input:'', expected:'' };
-        byQuestion[q][t][area.dataset.part] = area.value;
-      });
-      config.questions.forEach((question, index) => {
-        question.testCases = (byQuestion[index] || []).filter(test => test && (test.input.trim() || test.expected.trim()));
-      });
-      localStorage.setItem(STORAGE, JSON.stringify(config));
-    });
-  });
-
   judge = async function (mode) {
     if (mode === 'submit') return aiJudgeSubmit();
     if (samplePending || submissionPending) return;

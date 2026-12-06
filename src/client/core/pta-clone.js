@@ -4,11 +4,10 @@ const defaultExam=window.OMS_EXAM_DATA||{examVersion:'fallback-exam',title:'程�
 const defaultStart = defaultExam.startAt?new Date(defaultExam.startAt):new Date(),defaultEnd=defaultExam.endAt?new Date(defaultExam.endAt):new Date(defaultStart.getTime()+(Number(defaultExam.duration)||120)*60*1000);
 const fallback={...defaultExam,startAt:defaultExam.startAt||toLocalDateTime(defaultStart),endAt:defaultExam.endAt||toLocalDateTime(defaultEnd),seat:'PC-08',candidateName:'admin',studentId:'102500000',registered:48};
 let config,saved={};try{saved=JSON.parse(localStorage.getItem(STORAGE)||'{}');config=saved.examVersion===fallback.examVersion?{...fallback,...saved}:{...fallback,seat:saved.seat||fallback.seat,candidateName:saved.candidateName||fallback.candidateName,studentId:saved.studentId||fallback.studentId,registered:saved.registered||fallback.registered};}catch{config={...fallback};}if(defaultExam.scheduleVersion&&saved.scheduleVersion!==defaultExam.scheduleVersion){config.startAt=fallback.startAt;config.endAt=fallback.endAt;config.duration=defaultExam.duration;config.scheduleVersion=defaultExam.scheduleVersion;localStorage.setItem(STORAGE,JSON.stringify(config));}if(config.candidateName==='陈小雅')config.candidateName=fallback.candidateName;if(config.studentId==='202401050128')config.studentId=fallback.studentId;if(!config.startAt)config.startAt=fallback.startAt;if(!config.endAt)config.endAt=fallback.endAt;if(!Array.isArray(config.questions)||!config.questions.length)config.questions=fallback.questions;const primaryExamVersion=fallback.examVersion;let primaryConfig=config;let current=0,activeRoute='info',submissionPending=false,problemContentTab='description';const results={},scores={};const submissions=[],progressByExam=new Map();let progressOwner='';const code=document.querySelector('#code');
-config.title=fallback.title;
-config.questions=fallback.questions;primaryConfig=config;
+config={...config,...window.OMS_GUEST.settings(config.examVersion)};primaryConfig=config;
 if(config.studentId==='102505201')config.studentId=fallback.studentId;
 if(window.OMS_NUMBER_EXAM){config=window.OMS_NUMBER_EXAM(config,[config,...(window.OMS_EXAM_ARCHIVE||[])]);primaryConfig=config;}
-let portalUser=null,portalAuthenticated=false,portalCsrf='',pendingLoginRoute='home',portalAuthAvailable=false,portalRegistrationEnabled=true,portalAuthMessage='',routeRevision=0,portalSessionRevision=0,portalIdentityRevision=0,loadingCode=false;
+let portalUser=window.OMS_GUEST.session().user,portalAuthenticated=true,portalCsrf='',pendingLoginRoute='home',portalAuthAvailable=false,portalRegistrationEnabled=true,portalAuthMessage='',routeRevision=0,portalSessionRevision=0,portalIdentityRevision=0,loadingCode=false;
 let SUBMITTED_CODE_STORAGE='',DRAFT_CODE_STORAGE='',DRAFT_META_STORAGE='',submittedCodes={},draftCodes={},draftMeta={};
 const draftSyncTimers=new Map(),draftSyncQueues=new Map();
 let samplePending=false,sampleContextKey='';
@@ -225,7 +224,7 @@ function activateExam(examVersion,questionIndex=0){
   const target=Math.max(0,Math.min(Number(questionIndex)||0,exam.questions.length-1));
   if(config.examVersion===exam.examVersion){changeQuestion(target);return current===target;}
   const identity={seat:primaryConfig.seat,candidateName:primaryConfig.candidateName,studentId:primaryConfig.studentId};
-  persistActiveDraft();config={...exam,...identity,registered:exam.registered??exam.participants??primaryConfig.registered};current=target;resetTesterOutput();loadCodeStores(config.examVersion);activeQuestionId=config.questions[current].id;applyPersistedProgress(config.examVersion);mergePersistedDrafts(config.examVersion);restoreSavedCode();updateCountdown();return true;
+  persistActiveDraft();config={...exam,...identity,registered:exam.registered??exam.participants??primaryConfig.registered,...window.OMS_GUEST.settings(exam.examVersion)};current=target;resetTesterOutput();loadCodeStores(config.examVersion);activeQuestionId=config.questions[current].id;applyPersistedProgress(config.examVersion);mergePersistedDrafts(config.examVersion);restoreSavedCode();updateCountdown();return true;
 }
 const APP_ROUTE_NAMES=new Set(['home','problemset','knowledge','practice','home-contests','home-submissions','about','advice','info','exam','submissions','realtime','solutions','contest-info']);
 const EXAM_CONTEXT_ROUTES=new Set(['info','exam','submissions','realtime','solutions','contest-info']);
@@ -1057,9 +1056,12 @@ async function readApiResponse(response,service='服务'){
   return data;
 }
 async function portalRequest(endpoint,payload){
+  if(endpoint==='/api/auth/session')return window.OMS_GUEST.session();
+  if(endpoint==='/api/auth/profile')return window.OMS_GUEST.update(payload);
+  if(endpoint==='/api/auth/logout')return window.OMS_GUEST.session();
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   try{
-    const response=await fetch(endpoint,{method:payload?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:payload?{'Content-Type':'application/json','X-OMS-Request':'1','X-OMS-CSRF':portalCsrf}:{},...(payload?{body:JSON.stringify(payload)}:{})});
+    const response=await fetch(endpoint,{method:payload?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'X-OMS-Guest':window.OMS_GUEST.key,...(payload?{'Content-Type':'application/json','X-OMS-Request':'1'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
     let data;try{data=await readApiResponse(response,'账号服务');}catch{throw Error('账号服务不可用，请通过本站服务器打开页面。');}
     if(!response.ok){const failure=Error(data.message||'请求失败，请稍后重试。');failure.status=response.status;failure.payload=data;throw failure;}
     return data;
@@ -1067,55 +1069,11 @@ async function portalRequest(endpoint,payload){
   finally{clearTimeout(timer);}
 }
 async function refreshPortalSession(){const revision=portalSessionRevision,data=await portalRequest('/api/auth/session');if(revision===portalSessionRevision){setPortalSession(data);if(portalAuthenticated)try{await refreshPersistedProgress();}catch{progressOwner='';}}return portalAuthenticated;}
-async function requirePortalSession(target='profile'){
-  try{if(await refreshPortalSession())return true;}
-  catch{portalAuthMessage='账号服务暂不可用，请确认本地服务已启动后重试。';}
-  openLogin(target);return false;
+async function requirePortalSession(){
+  if(!portalUser)setPortalSession(window.OMS_GUEST.session());
+  return true;
 }
-async function logoutPortal(){
-  try{
-    if(await refreshPortalSession())await portalRequest('/api/auth/logout',{});
-    setPortalSession({available:portalAuthAvailable,authenticated:false});
-    document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
-    $('#login-screen').hidden=true;await route('home',true);
-  }catch(failure){alert(failure.message||'退出失败，请稍后重试。');}
-}
-function portalLoginBrand(){return '<section class="portal-login-brand"><div class="portal-login-mark"><img src="/fzu-brand-lockup-red.jpg" alt="福州大学校徽与书法校名" style="display:block;width:min(320px,100%);height:auto;mix-blend-mode:screen"></div><div class="portal-login-foot"><span>本站独立账号</span><span>暂未绑定校园身份</span></div></section>';}
-async function continuePortalLogin(destination){const screen=$('#login-screen');screen.hidden=true;screen.replaceChildren();pendingLoginRoute='home';if(destination==='profile'){await route('home',true);document.dispatchEvent(new CustomEvent('oms:open-profile'));}else await route(destination);}
-function showRecoveryCode(recoveryCode,destination){
-  const screen=$('#login-screen');
-  screen.innerHTML=`<main class="portal-login">${portalLoginBrand()}<section class="portal-login-panel"><div class="portal-login-heading"><h2>请保存恢复码</h2><p>忘记密码时，需要使用此恢复码。关闭后本站不会再次显示原码。</p></div><div class="portal-login-form"><label for="portal-recovery-code">账号恢复码</label><input id="portal-recovery-code" value="${escape(recoveryCode)}" readonly autocomplete="off"><p class="portal-login-note" id="portal-recovery-note" role="status">请保存到安全位置，不要发送给他人。</p><button type="button" class="portal-login-submit" data-copy-recovery>复制恢复码</button></div><div class="portal-login-divider"><span>确认已妥善保存</span></div><button type="button" class="portal-demo-login" data-recovery-continue>继续进入平台 <span>→</span></button></section></main>`;
-  screen.hidden=false;
-  renderOmsClientChrome();
-  screen.querySelector('[data-copy-recovery]').onclick=async()=>{const input=screen.querySelector('#portal-recovery-code'),note=screen.querySelector('#portal-recovery-note');try{await navigator.clipboard.writeText(recoveryCode);note.textContent='恢复码已复制。';}catch{input.select();note.textContent='请手动复制选中的恢复码。';}};
-  screen.querySelector('[data-recovery-continue]').onclick=()=>continuePortalLogin(destination);
-  screen.querySelector('#portal-recovery-code').focus();
-}
-function openLogin(target='home',mode='login',accountValue=''){
-  pendingLoginRoute=target;
-  const screen=$('#login-screen'),register=mode==='register'&&portalRegistrationEnabled,recover=mode==='recover'&&portalRegistrationEnabled,passwordMin=register||recover?10:1;
-  const heading=register?'注册本站账号':recover?'重设密码':'登录平台',description=register?'创建专用于本站的账号与密码':recover?'使用注册时保存的恢复码设置新密码':'';
-  const passwordLabel=recover?'新密码':'本站密码',passwordHint=register||recover?'10–128 个字符，请勿使用校园密码':'请输入本站密码';
-  screen.innerHTML=`<main class="portal-login">${portalLoginBrand()}<section class="portal-login-panel"><div class="portal-login-heading"><h2>${heading}</h2><p>${description}</p></div><form class="portal-login-form" id="portal-login-form"><label for="portal-login-account">本站账号 / 学号</label><input id="portal-login-account" name="account" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" title="3–32 位字母、数字、下划线或连字符" placeholder="请输入本站账号" value="${escape(accountValue)}">${register?'<label for="portal-login-nickname">昵称</label><input id="portal-login-nickname" name="nickname" autocomplete="nickname" required maxlength="32" placeholder="你希望显示的名字">':''}${recover?'<label for="portal-login-recovery">恢复码</label><input id="portal-login-recovery" name="recoveryCode" autocomplete="off" required maxlength="32" placeholder="例如 ABCD-EF12-3456-7890-ABCD">':''}<label for="portal-login-password">${passwordLabel}</label><input id="portal-login-password" name="password" type="password" required minlength="${passwordMin}" maxlength="128" autocomplete="${register||recover?'new-password':'current-password'}" placeholder="${passwordHint}">${register||recover?'<label for="portal-login-confirm">确认新密码</label><input id="portal-login-confirm" name="passwordConfirm" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="再次输入新密码">':''}<p class="portal-login-note" id="portal-login-note" role="status">${escape(portalAuthMessage||(portalRegistrationEnabled?(recover?'恢复成功后，旧登录会话将全部失效。':'本站独立登录，不是学校统一身份认证。请勿使用校园密码。'):'仅限管理员配置的账号登录。'))}</p><button type="submit" class="portal-login-submit" ${portalAuthAvailable?'':'disabled'}>${register?'注册并登录':recover?'重设密码并登录':'登录'}</button></form><div class="portal-login-divider"><span>${portalRegistrationEnabled?(register?'已有本站账号？':recover?'还记得密码？':'首次使用？'):'仅限指定账号'}</span></div>${portalRegistrationEnabled?`<button type="button" class="portal-demo-login" data-auth-mode>${register?'返回登录':'注册本站账号'} <span>→</span></button>${register?'':`<button type="button" class="portal-login-back" data-auth-recover>${recover?'返回账号登录':'忘记密码'}</button>`}`:''}<button type="button" class="portal-login-back" data-login-back>暂不登录，返回主页</button></section></main>`;
-  screen.hidden=false;
-  const form=screen.querySelector('#portal-login-form');
-  renderOmsClientChrome();
-  form.onsubmit=async event=>{
-    event.preventDefault();const note=screen.querySelector('#portal-login-note'),data=Object.fromEntries(new FormData(form));
-    if((register||recover)&&data.password!==data.passwordConfirm){note.textContent='两次输入的密码不一致。';return;}
-    const buttons=screen.querySelectorAll('button');buttons.forEach(button=>button.disabled=true);note.textContent=register?'正在注册…':recover?'正在重设密码…':'正在验证…';
-    try{
-      const endpoint=register?'register':recover?'reset-password':'login',session=await portalRequest(`/api/auth/${endpoint}`,data),destination=pendingLoginRoute;
-      setPortalSession(session);form.reset();
-      if(session.recoveryCode)showRecoveryCode(session.recoveryCode,destination);else await continuePortalLogin(destination);
-    }catch(failure){if(form.elements.password)form.elements.password.value='';if(form.elements.passwordConfirm)form.elements.passwordConfirm.value='';note.textContent=failure.message||'账号操作失败，请稍后重试。';}
-    finally{buttons.forEach(button=>button.disabled=false);}
-  };
-  const authMode=screen.querySelector('[data-auth-mode]');if(authMode)authMode.onclick=()=>openLogin(target,register?'login':'register',form.elements.account.value);
-  const recoverMode=screen.querySelector('[data-auth-recover]');if(recoverMode)recoverMode.onclick=()=>openLogin(target,recover?'login':'recover',form.elements.account.value);
-  screen.querySelector('[data-login-back]').onclick=()=>{screen.hidden=true;screen.replaceChildren();pendingLoginRoute='home';route('home',true);};
-  screen.querySelector('#portal-login-account').focus();
-}
+async function logoutPortal(){return true;}
 window.omsAuth={get user(){return portalUser;},request:portalRequest,refresh:refreshPortalSession,require:requirePortalSession,logout:logoutPortal,update:setPortalSession};
 // The existing judge widget also calls this endpoint. Keep its requests authenticated
 // without changing the independent compiler / editor implementation.
@@ -1127,14 +1085,14 @@ window.fetch=async(input,options={})=>{
   const rawBody=options.body??(input instanceof Request?await input.clone().text():null);
   if(typeof rawBody==='string'){
     const payload=JSON.parse(rawBody);
-    options={...options,body:JSON.stringify({...payload,problemId:payload.problemId??question.id,examVersion:payload.examVersion??examVersion})};
+    options={...options,body:JSON.stringify({...payload,problemId:payload.problemId??question.id,examVersion:payload.examVersion??examVersion,...(config.customized?{customSchedule:{startAt:config.startAt,endAt:config.endAt}}:{})})};
   }
-  if(!await requirePortalSession('exam'))throw Error('请先登录后再运行或提交。');
-  if(!owner||portalUser?.id!==owner||portalIdentityRevision!==identityRevision)throw Error('登录状态已变化，请重新运行或提交。');
+  if(!await requirePortalSession('exam'))throw Error('访客设置尚未加载，请刷新后重试。');
+  if(!owner||portalUser?.id!==owner||portalIdentityRevision!==identityRevision)throw Error('访客设置已变化，请重新运行或提交。');
   const headers=new Headers(options.headers||(input instanceof Request?input.headers:undefined));
-  headers.set('X-OMS-Request','1');headers.set('X-OMS-CSRF',portalCsrf);
+  headers.set('X-OMS-Request','1');headers.set('X-OMS-Guest',window.OMS_GUEST.key);
   const response=await portalNativeFetch(input,{...options,credentials:'same-origin',headers});
-  if(response.status===401&&portalUser?.id===owner&&portalIdentityRevision===identityRevision){setPortalSession({available:true,authenticated:false});openLogin('exam');}
+
   return response;
 };
 let fullscreenHintTimer=0;
@@ -1158,12 +1116,8 @@ async function route(name,allowGuest=false,historyMode='push'){
   const revision=++routeRevision;
   if(name==='center')name='home-contests';
   if(name==='solutions'&&!examHasEnded())name='info';
-  const guest=name==='knowledge'||(allowGuest&&name==='home');
-  if(!guest){
-    try{await refreshPortalSession();}catch{portalAuthMessage='账号服务暂不可用，请确认本地服务已启动后重试。';if(revision===routeRevision){finishAppBoot();openLogin(name);}return;}
-    if(revision!==routeRevision)return;
-    if(!portalAuthenticated){finishAppBoot();openLogin(name);return;}
-  }
+  await requirePortalSession(name);
+  if(revision!==routeRevision)return;
   const previousRoute=activeRoute;activeRoute=name;syncBrowserRoute(name,historyMode);renderOmsClientChrome(name);
   if(previousRoute==='exam'&&name!=='exam')persistActiveDraft();
   const app=$('#pta-app'),isPortalPage=['home','problemset','knowledge','practice','home-contests','home-submissions','about','advice','contest-info'].includes(name);app.classList.toggle('portal-mode',isPortalPage);
@@ -1366,5 +1320,5 @@ async function importNumberedQuestions(event){
   event.target.value='';
 }
 $('#overview-toggle').onclick=()=>{$('#pta-app').classList.toggle('overview-collapsed');const closed=$('#pta-app').classList.contains('overview-collapsed');$('#overview-toggle').textContent=closed?'▯':'▮';};$('#previous').onclick=()=>changeQuestion((current+config.questions.length-1)%config.questions.length);$('#next').onclick=()=>changeQuestion((current+1)%config.questions.length);document.querySelectorAll('[data-problem-tab]').forEach(button=>button.onclick=()=>setProblemContentTab(button.dataset.problemTab));function updateDraftState(){if(loadingCode)return;const saved=persistActiveDraft();$('#submit-state').textContent=saved?(portalAuthenticated?'本地草稿已保存，正在同步':'草稿已保存在本机'):'草稿保存失败，请复制代码后重试';}window.addEventListener('oms-code-save-draft',updateDraftState);window.addEventListener('beforeunload',persistActiveDraft);document.querySelectorAll('.rail-button').forEach(button=>button.onclick=()=>route(button.dataset.route));$('#home-button').onclick=()=>route('home');code.oninput=()=>{lines();updateDraftState();};$('#language').addEventListener('change',updateDraftState);lines();document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTab(button.dataset.tab));$('#tester-toggle').onclick=()=>{const tester=$('#tester');tester.classList.toggle('collapsed');tester.classList.remove('expanded');setTesterHelp(false);syncTesterToggle();};syncTesterToggle();$('#tester-help').onclick=event=>{event.stopPropagation();setTesterHelp($('#tester-help-popover').hidden);};$('#tester-help-popover').onclick=event=>event.stopPropagation();document.addEventListener('click',()=>setTesterHelp(false));document.addEventListener('keydown',event=>{if(event.key==='Escape')setTesterHelp(false);});$('#sample-input').addEventListener('input',syncTestInputLines);$('#sample-input').addEventListener('scroll',syncTestInputLines);$('#reset-test').onclick=()=>{sampleContextKey='';syncQuestionSample(config.questions[current]);$('#run-state').textContent='等待运行';};$('#run-test').onclick=()=>judge('sample');$('#submit').onclick=()=>judge('submit');
-const dialog=$('#admin-dialog'),form=$('#admin-form');$('#open-admin').onclick=()=>{for(const [key,value] of Object.entries(config))if(form.elements[key])form.elements[key].value=value;renderSettings();dialog.showModal();};dialog.querySelector('.close').onclick=()=>dialog.close();dialog.querySelector('.cancel').onclick=()=>dialog.close();$('#import-file').onchange=importNumberedQuestions;form.onsubmit=event=>{event.preventDefault();const data=new FormData(form);for(const key of ['title','duration','startAt','endAt','seat','candidateName','studentId','registered'])config[key]=key==='duration'||key==='registered'?Number(data.get(key)):data.get(key);const start=Date.parse(config.startAt),end=Date.parse(config.endAt);if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){$('#import-note').textContent='结束时间必须晚于开始时间。';return;}config.duration=Math.round((end-start)/60000);document.querySelectorAll('.question-setting').forEach(row=>{const q=config.questions[Number(row.querySelector('[data-k="name"]').dataset.i)];q.name=row.querySelector('[data-k="name"]').value;q.score=Number(row.querySelector('[data-k="score"]').value)||1;q.tests=Number(row.querySelector('[data-k="tests"]').value)||1;});localStorage.setItem(STORAGE,JSON.stringify(config));current=Math.min(current,config.questions.length-1);dialog.close();render();updateCountdown();syncSolutionNavigation();};const initialRoute=resolveInitialRoute();render();route(initialRoute,initialRoute==='home');updateCountdown();syncSolutionNavigation();window.setInterval(()=>{updateCountdown();syncSolutionNavigation();},1000);
+const dialog=$('#admin-dialog'),form=$('#admin-form');function syncCustomDuration(){const start=Date.parse(form.elements.startAt.value),minutes=Number(form.elements.duration.value);if(Number.isFinite(start)&&Number.isFinite(minutes)&&minutes>=5)form.elements.endAt.value=toLocalDateTime(new Date(start+minutes*60000));}form.elements.duration.addEventListener('change',syncCustomDuration);form.elements.startAt.addEventListener('change',syncCustomDuration);form.elements.endAt.addEventListener('change',()=>{const minutes=(Date.parse(form.elements.endAt.value)-Date.parse(form.elements.startAt.value))/60000;if(Number.isFinite(minutes)&&minutes>=5)form.elements.duration.value=Math.round(minutes);});$('#open-admin').onclick=()=>{for(const [key,value] of Object.entries(config))if(form.elements[key])form.elements[key].value=(key==='startAt'||key==='endAt')&&Number.isFinite(Date.parse(value))?toLocalDateTime(new Date(value)):value;if(!form.elements.startAt.value)form.elements.startAt.value=toLocalDateTime(new Date());if(!form.elements.endAt.value)form.elements.endAt.value=toLocalDateTime(new Date(Date.now()+(Number(config.duration)||120)*60000));renderSettings();dialog.showModal();};dialog.querySelector('.close').onclick=()=>dialog.close();dialog.querySelector('.cancel').onclick=()=>dialog.close();$('#import-file').onchange=importNumberedQuestions;form.onsubmit=event=>{event.preventDefault();const data=new FormData(form),nextConfig={...config};for(const key of ['title','duration','startAt','endAt','seat','candidateName','studentId','registered'])nextConfig[key]=key==='duration'||key==='registered'?Number(data.get(key)):data.get(key);const start=Date.parse(nextConfig.startAt),end=Date.parse(nextConfig.endAt);if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){$('#import-note').textContent='结束时间必须晚于开始时间。';return;}Object.assign(config,nextConfig);config.duration=Math.round((end-start)/60000);document.querySelectorAll('.question-setting').forEach(row=>{const q=config.questions[Number(row.querySelector('[data-k="name"]').dataset.i)];q.name=row.querySelector('[data-k="name"]').value;q.score=Number(row.querySelector('[data-k="score"]').value)||1;q.tests=Number(row.querySelector('[data-k="tests"]').value)||1;});config.customized=true;window.OMS_GUEST.saveSettings(config);setPortalSession(window.OMS_GUEST.update({nickname:config.candidateName,username:config.studentId}));localStorage.setItem(STORAGE,JSON.stringify(config));current=Math.min(current,config.questions.length-1);dialog.close();render();updateCountdown();syncSolutionNavigation();};const initialRoute=resolveInitialRoute();render();route(initialRoute,initialRoute==='home');updateCountdown();syncSolutionNavigation();window.setInterval(()=>{updateCountdown();syncSolutionNavigation();},1000);
 refreshJudgeLimits();

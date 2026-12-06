@@ -6,7 +6,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { LocalJudge } = require('./src/server/judge/local-judge');
 const { loadAndValidateExamData } = require('./validate-exam-data');
-const { createAuth } = require('./src/server/auth/auth');
+const { createGuestAccess } = require('./src/server/auth/guest-access');
 const { createPostgresStateStore } = require('./src/server/storage/postgres-state');
 const { calculate: calculateScore } = require('./src/client/judge/judge-score');
 
@@ -37,6 +37,7 @@ const judgeExams = [...exams, ...practiceExams];
 const { testBank, testBankByExam, testAliases, questionBankByExam } = loadTestBank(judgeExams);
 const examsByVersion = new Map(judgeExams.map(exam => [String(exam.examVersion), exam]));
 const publicFiles = new Map([
+  ['/src/client/core/guest-mode.js', 'src/client/core/guest-mode.js'],
   ['/src/client/core/progress-analysis.js', 'src/client/core/progress-analysis.js'],
   ['/src/data/exams/fzu-2025-freshman-cs.js', 'src/data/exams/fzu-2025-freshman-cs.js'],
   ['/src/data/exams/fzu-2025-freshman-extra.js', 'src/data/exams/fzu-2025-freshman-extra.js'],
@@ -73,7 +74,7 @@ const publicFiles = new Map([
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const rateBuckets = new Map();
 const stateStore = createPostgresStateStore();
-const auth = createAuth({ stateStore });
+const auth = createGuestAccess();
 const progressFile = path.join(auth.dataDir, 'progress.json');
 let progressStore = { version: 1, users: {} };
 let progressStoreAvailable = false;
@@ -379,7 +380,7 @@ function assertExamOpen(examVersion, now = Date.now(), personalSchedule = null) 
   if (exam.pendingQuestions === true) reject(409, 'NotConfigured', '题目待补充，暂不能运行或提交。');
   if (exam.category === 'past' || exam.category === 'practice') return;
   if (exam.selfScheduled && !personalSchedule) reject(403, 'ExamNotStarted', '请先设置个人开考时间。');
-  const schedule = exam.selfScheduled ? personalSchedule : exam;
+  const schedule = personalSchedule?.custom ? personalSchedule : exam.selfScheduled ? personalSchedule : exam;
   const start = examTimestamp(schedule.startAt), end = examTimestamp(schedule.endAt);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) reject(503, 'InvalidSchedule', '考试时间配置无效，请联系管理员。');
   if (now < start) reject(403, 'ExamNotStarted', '考试尚未开始，暂不能运行或提交。');
@@ -388,6 +389,11 @@ function assertExamOpen(examVersion, now = Date.now(), personalSchedule = null) 
 function trustedPayload(payload, personalSchedule = null) {
   if (!payload || !['sample', 'submit'].includes(payload.mode)) {
     throw Object.assign(new Error('评测模式无效。'), { statusCode: 400, verdict: 'InvalidRequest' });
+  }
+  if(payload.customSchedule!==undefined){
+    const start=examTimestamp(payload.customSchedule?.startAt),end=examTimestamp(payload.customSchedule?.endAt);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Object.assign(new Error('自定义考试时间无效，请设置有效的起止时间。'),{statusCode:400,verdict:'InvalidSchedule'});
+    personalSchedule={startAt:payload.customSchedule.startAt,endAt:payload.customSchedule.endAt,custom:true};
   }
   assertExamOpen(payload?.examVersion, Date.now(), personalSchedule);
   const requestedId = String(payload.problemId || '');
