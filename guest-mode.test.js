@@ -59,3 +59,35 @@ test('custom duration changes the end time and invalid duration leaves it untouc
   context.syncCustomDuration();assert.equal(elements.endAt.value,'2026-12-06T16:30:00.000Z');
   elements.duration.value='invalid';context.syncCustomDuration();assert.equal(elements.endAt.value,'2026-12-06T16:30:00.000Z');
 });
+test('browser records work without server storage, survive refresh and keep the best score',()=>{
+  const saved=storage(),guest=create(saved,crypto.randomUUID),other=create(storage(),crypto.randomUUID);
+  const first=guest.draft({examVersion:'exam',problemId:'74',code:'first',language:'C++'});
+  guest.draft({examVersion:'exam',problemId:'74',code:'latest',language:'C++'});
+  assert.ok(first.draft.updatedAt>0);assert.equal(guest.progress().exams.exam.drafts['74'].code,'latest');
+  const good={verdict:'Accepted',passedTests:10,totalTests:10,testCases:[]};
+  guest.record('exam','74',good,{score:100,maxScore:100,status:'accepted'});
+  guest.record('exam','74',{...good,verdict:'WrongAnswer'},{score:0,maxScore:100,status:'wrong'});
+  guest.merge({available:false,exams:{}});
+  const refreshed=create(saved,crypto.randomUUID).progress().exams.exam;
+  assert.equal(refreshed.submissions.length,2);assert.equal(refreshed.scores['74'],100);assert.equal(refreshed.statuses['74'],'accepted');
+  assert.deepEqual(other.progress().exams,{});
+  guest.schedule('exam','2026-12-06T10:00:00Z',90);assert.equal(create(saved,crypto.randomUUID).schedules().schedules.exam.endAt,'2026-12-06T11:30:00.000Z');
+});
+test('server records merge into browser records without duplication or overwriting a newer local draft',()=>{
+  const guest=create(storage(),crypto.randomUUID),result={verdict:'Accepted',submission:{id:'one',problemId:'74',createdAt:'2026-12-06T10:00:00Z'}},score={score:100,maxScore:100,status:'accepted'};
+  guest.record('exam','74',result,score);guest.draft({examVersion:'exam',problemId:'74',code:'local',updatedAt:200});
+  guest.merge({available:true,exams:{exam:{submissions:[result.submission],scores:{74:90,75:100},statuses:{74:'partial',75:'accepted'},drafts:{74:{code:'old',updatedAt:100}}}}});
+  const value=guest.progress().exams.exam;assert.equal(value.submissions.length,1);assert.equal(value.scores['74'],100);assert.equal(value.statuses['74'],'accepted');assert.equal(value.statuses['75'],'accepted');assert.equal(value.drafts['74'].code,'local');
+});
+test('the real submission adapter saves browser progress when the hosted server cannot persist it',async()=>{
+  const guest=create(storage(),crypto.randomUUID),source=fs.readFileSync('src/client/core/pta-clone.js','utf8');
+  const context={Request,Response,Headers,URL,location:{href:'https://oms.example/#exam-74',origin:'https://oms.example'},
+    window:{OMS_GUEST:guest,OMS_JUDGE_SCORE:require('./src/client/judge/judge-score'),fetch:async()=>new Response(JSON.stringify({verdict:'Accepted',progressSaved:false,passedTests:1,totalTests:1,testCases:[{verdict:'Accepted',score:100}]}))},
+    config:{examVersion:'exam',questions:[{id:'74',score:100}]},current:0,portalUser:guest.session().user,portalIdentityRevision:1,requirePortalSession:async()=>true};
+  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('const portalNativeFetch='),source.indexOf('let fullscreenHintTimer=')),context);
+  const response=await context.window.fetch('/api/judge',{method:'POST',body:JSON.stringify({mode:'submit',code:'code'})});
+  const result=await response.json();assert.equal(result.verdict,'Accepted');assert.equal(result.progressSaved,true);assert.equal(result.progressStorage,'browser');
+  assert.equal(guest.progress().exams.exam.statuses['74'],'accepted');
+  await context.window.fetch('/api/judge',{method:'POST',body:JSON.stringify({mode:'sample',code:'code'})});
+  assert.equal(guest.progress().exams.exam.submissions.length,1);
+});

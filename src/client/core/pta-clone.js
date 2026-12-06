@@ -168,11 +168,11 @@ async function syncDraftSnapshot(snapshot){
     const result=await portalRequest('/api/drafts',{examVersion:snapshot.examVersion,problemId:snapshot.problemId,code:snapshot.source,language:snapshot.language,baseUpdatedAt:snapshot.baseUpdatedAt});
     if(!portalAuthenticated||portalUser?.id!==snapshot.owner)return false;
     updateDraftCloudRevision(snapshot,result.draft.updatedAt,true);
-    if(config.examVersion===snapshot.examVersion&&activeQuestionId===snapshot.problemId&&Number(draftMeta[snapshot.problemId]?.updatedAt)===snapshot.localUpdatedAt)$('#submit-state').textContent='草稿已长期保存';
+    if(config.examVersion===snapshot.examVersion&&activeQuestionId===snapshot.problemId&&Number(draftMeta[snapshot.problemId]?.updatedAt)===snapshot.localUpdatedAt)$('#submit-state').textContent='草稿已保存到本机';
     return true;
   }catch(failure){
     if(failure.status===409&&failure.payload?.draft?.updatedAt)updateDraftCloudRevision(snapshot,failure.payload.draft.updatedAt);
-    if(config.examVersion===snapshot.examVersion&&activeQuestionId===snapshot.problemId)$('#submit-state').textContent=failure.status===409?'云端已有更新，本地草稿仍保留':'本地草稿已保存，云端同步待重试';
+    if(config.examVersion===snapshot.examVersion&&activeQuestionId===snapshot.problemId)$('#submit-state').textContent=failure.status===409?'其他页面已有更新，本页草稿仍保留':'本页草稿仍保留，请检查浏览器存储空间';
     return false;
   }
 }
@@ -1059,6 +1059,12 @@ async function portalRequest(endpoint,payload){
   if(endpoint==='/api/auth/session')return window.OMS_GUEST.session();
   if(endpoint==='/api/auth/profile')return window.OMS_GUEST.update(payload);
   if(endpoint==='/api/auth/logout')return window.OMS_GUEST.session();
+  if(endpoint==='/api/drafts')return window.OMS_GUEST.draft(payload);
+  if(endpoint==='/api/exam-schedules')return payload?window.OMS_GUEST.schedule(payload.examVersion,payload.startAt,config.duration):window.OMS_GUEST.schedules();
+  if(endpoint==='/api/progress'){
+    try{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);try{const response=await fetch(endpoint,{headers:{'X-OMS-Guest':window.OMS_GUEST.key},signal:controller.signal});if(response.ok)window.OMS_GUEST.merge(await response.json());}finally{clearTimeout(timer);}}catch{}
+    return window.OMS_GUEST.progress();
+  }
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   try{
     const response=await fetch(endpoint,{method:payload?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'X-OMS-Guest':window.OMS_GUEST.key,...(payload?{'Content-Type':'application/json','X-OMS-Request':'1'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
@@ -1082,16 +1088,23 @@ window.fetch=async(input,options={})=>{
   const url=new URL(input instanceof Request?input.url:String(input),location.href);
   if(url.origin!==location.origin||url.pathname!=='/api/judge')return portalNativeFetch(input,options);
   const question=config.questions[current],examVersion=config.examVersion,owner=portalUser?.id,identityRevision=portalIdentityRevision;
+  let requestMode='sample';
   const rawBody=options.body??(input instanceof Request?await input.clone().text():null);
   if(typeof rawBody==='string'){
-    const payload=JSON.parse(rawBody);
-    options={...options,body:JSON.stringify({...payload,problemId:payload.problemId??question.id,examVersion:payload.examVersion??examVersion,...(config.customized?{customSchedule:{startAt:config.startAt,endAt:config.endAt}}:{})})};
+    const payload=JSON.parse(rawBody);requestMode=payload.mode;
+    options={...options,body:JSON.stringify({...payload,problemId:payload.problemId??question.id,examVersion:payload.examVersion??examVersion,...((config.customized||config.selfScheduled)?{customSchedule:{startAt:config.startAt,endAt:config.endAt}}:{})})};
   }
   if(!await requirePortalSession('exam'))throw Error('访客设置尚未加载，请刷新后重试。');
   if(!owner||portalUser?.id!==owner||portalIdentityRevision!==identityRevision)throw Error('访客设置已变化，请重新运行或提交。');
   const headers=new Headers(options.headers||(input instanceof Request?input.headers:undefined));
   headers.set('X-OMS-Request','1');headers.set('X-OMS-Guest',window.OMS_GUEST.key);
   const response=await portalNativeFetch(input,{...options,credentials:'same-origin',headers});
+  if(response.ok&&requestMode==='submit'&&portalUser?.id===owner){
+    try{const result=await response.clone().json();if(['Accepted','WrongAnswer','CompilationError','RuntimeError','TimeLimitExceeded'].includes(result.verdict)){
+      const scoring=result.scoring||window.OMS_JUDGE_SCORE.calculate(result,question),saved=window.OMS_GUEST.record(examVersion,question.id,result,scoring);
+      return new Response(JSON.stringify(saved),{status:response.status,headers:{'Content-Type':'application/json'}});
+    }}catch{}
+  }
 
   return response;
 };
