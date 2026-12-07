@@ -13,7 +13,7 @@
     return {get key(){return profile.key;},session,update(values){
       for(const field of ['username','nickname','userId','avatar','email','phone'])if(typeof values?.[field]==='string')profile[field]=values[field].trim().slice(0,field==='avatar'?1500000:120);
       profile.username=profile.username||'guest';profile.nickname=profile.nickname||'访客';save();return session();
-    },settings(version){try{return JSON.parse(storage.getItem('oms-pta-custom-settings-v1')||'{}')[version]||{};}catch{return{};}},
+    },settings(version,source){try{const saved=JSON.parse(storage.getItem('oms-pta-custom-settings-v1')||'{}')[version]||{};if(source&&source.revision!==saved.revision&&(source.revision||saved.revision)){const {questions,totalScore,revision,...display}=saved;return display;}return saved;}catch{return{};}},
     saveSettings(config){const all=JSON.parse(storage.getItem('oms-pta-custom-settings-v1')||'{}');all[config.examVersion]={...config,customized:true};storage.setItem('oms-pta-custom-settings-v1',JSON.stringify(all));},
     progress(){return {available:true,exams:readProgress().exams};},
     draft(payload){const value=readProgress(),exam=value.exams[payload.examVersion]||(value.exams[payload.examVersion]={}),drafts=exam.drafts||(exam.drafts={});

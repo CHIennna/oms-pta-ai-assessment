@@ -161,7 +161,7 @@ test('validator allows explicit pending contests while rejecting accidental empt
   }finally{fs.unlinkSync(file);fs.rmdirSync(temp);}
 });
 
-test('2026 announced placeholders keep IDs 66-73 after year-only papers and cannot bypass normal validation', () => {
+test('2026 completed sophomore paper keeps IDs 66-73, formal scoring and normal validation', () => {
   const os=require('node:os'),path=require('node:path');
   const {loadAndValidateExamData}=require('./validate-exam-data');
   const context={window:{OMS_EXAM_ARCHIVE:[]}};
@@ -169,13 +169,14 @@ test('2026 announced placeholders keep IDs 66-73 after year-only papers and cann
   const exam=JSON.parse(JSON.stringify(context.window.OMS_EXAM_ARCHIVE[0]));
   assert.deepEqual(exam.questions.map(q=>q.id),['66','67','68','69','70','71','72','73']);
   assert.equal(exam.participants,41);assert.equal(exam.startAt,'2026-11-30T18:30:00+08:00');assert.equal(exam.endAt,'2026-11-30T20:30:00+08:00');
-  for(const q of exam.questions){assert.equal(q.name,'暂无数据');assert.equal(q.statement,'暂无数据');assert.equal(q.judgeable,false);}
+  for(const q of exam.questions){assert.ok(q.name!=='暂无数据');assert.ok(q.statement.includes('题目描述'));assert.equal(q.judgeable,true);}
+  assert.equal(exam.totalScore,100);assert.equal(exam.questions.reduce((sum,q)=>sum+q.tests,0),52);
   const prior={examVersion:'prior',title:'已存在真题',category:'past',date:'2026',questions:Array.from({length:65},(_,i)=>({id:String(i+1),name:'已有题',score:1,testCases:[{input:'',expected:'',score:1}]}))};
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'oms-placeholder-test-')),file=path.join(temp,'fixture.js');
   const write=()=>fs.writeFileSync(file,'window.OMS_EXAM_DATA='+JSON.stringify(prior)+';window.OMS_EXAM_ARCHIVE='+JSON.stringify([exam])+';');
   try{
-    write();const loaded=loadAndValidateExamData(file);assert.equal(loaded.report.unjudgeableProblems,8);assert.equal(loaded.report.judgeableProblems,65);
-    exam.questions[0].missingData=false;write();assert.throws(()=>loadAndValidateExamData(file),/不允许新增为不可评测题/);
+    write();const loaded=loadAndValidateExamData(file);assert.equal(loaded.report.unjudgeableProblems,0);assert.equal(loaded.report.judgeableProblems,73);
+    exam.questions[0].judgeable=false;exam.questions[0].missingData=false;write();assert.throws(()=>loadAndValidateExamData(file),/不允许新增为不可评测题/);
   }finally{fs.unlinkSync(file);fs.rmdirSync(temp);}
 });
 

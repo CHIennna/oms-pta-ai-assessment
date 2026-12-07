@@ -9,6 +9,23 @@ const nodeJudge = () => new LocalJudge({ usePrlimit: false, toolchains: { NodeFi
   file: 'main.js', run: job => ({ command: process.execPath, args: [job.sourcePath] })
 } } });
 
+test('24-point checker accepts equivalent expressions, exact fractions and unsolvable references', () => {
+  const { checkSpecialOutput: check } = require('./src/server/judge/local-judge');
+  const accept = (input, output, expected) => check('fzu-transfer-24-point', input, output, expected);
+  for (const output of ['12+12*(3-2)', '((3-2)*12)+12', ' (12+12)*(3-2) ', '(((12))+12)*(3-2)']) assert.equal(accept('2 3 12 12', output, '((3-2)*12)+12'), true, output);
+  assert.equal(accept('3 3 8 8', '8/(3-8/3)', '8/(3-8/3)'), true);
+  assert.equal(accept('1 1 1 1', '-1', '-1'), true);
+  for (const output of ['24', '12+12+3-2', '12+12+(3-3)', '-1', '(3-2)*24', '12+12*(3-2);process.exit()', '(12+12)/(3-3)', '0012+12*(3-2)', '-12+12*(3+2)', '(12+12)*(3-2) extra', '('.repeat(300)+'12+12*(3-2)'+')'.repeat(300)]) assert.equal(accept('2 3 12 12', output, '((3-2)*12)+12'), false, output);
+});
+
+test('24-point special comparison is applied to both samples and formal test runs', async () => {
+  const judge = nodeJudge();
+  for (const mode of ['sample', 'submit']) {
+    const result = await judge.judge({ language: 'NodeFixture', mode, code: 'console.log("12+12*(3-2)")', tests: [{ input: '2 3 12 12', expected: '((3-2)*12)+12', score: 15, checker: 'fzu-transfer-24-point', compared: true }] });
+    assert.equal(result.verdict, 'Accepted');
+  }
+});
+
 // Extend an Euler trail while retaining the preceding de Bruijn word as a prefix.
 // This construction is independent of the suffix-automaton checker.
 function maximalTernaryWord(n) {

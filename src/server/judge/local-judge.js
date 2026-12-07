@@ -398,6 +398,7 @@ function checkTerrainVisibility(input, output, expected) {
 }
 
 function checkSpecialOutput(checker, input, output, expected) {
+  if (checker === 'fzu-transfer-24-point') return require('./check-24-point')(input, output, expected);
   if (checker === 'fzu-max-substrings') return checkFzuMaxSubstrings(input, output);
   if (checker === 'fzu-terrain-visibility') return checkTerrainVisibility(input, output, expected);
   if (checker === 'float') return checkFloatOutput(output, expected);

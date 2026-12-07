@@ -4,6 +4,14 @@ const fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto');
 const {create}=require('./src/client/core/guest-mode');
 const {createGuestAccess}=require('./src/server/auth/guest-access');
 const storage=()=>{const values=new Map();return {getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};};
+
+test('question-bank updates replace stale placeholders without discarding personal display settings',()=>{
+  const guest=create(storage(),crypto.randomUUID);
+  guest.saveSettings({examVersion:'sophomore',title:'我的练习',seat:'1',totalScore:0,questions:[{id:'66',missingData:true}]});
+  const source={revision:'20261207-recalled-v1',totalScore:100,questions:[{id:'66',name:'统计成绩'}]};
+  const updated={...source,...guest.settings('sophomore',source)};
+  assert.equal(updated.title,'我的练习');assert.equal(updated.totalScore,100);assert.equal(updated.questions[0].name,'统计成绩');assert.equal(updated.revision,source.revision);
+});
 function response(){return {headers:{},setHeader(key,value){this.headers[key]=value;},writeHead(status,headers){this.status=status;Object.assign(this.headers,headers);},end(value){this.body=JSON.parse(value);}};}
 test('guest identity and local profiles survive refresh and remain separate across browsers',()=>{
   const firstStore=storage(),first=create(firstStore,crypto.randomUUID),second=create(storage(),crypto.randomUUID);
